@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { CourseScreen } from '@/components/composition/course-screen';
 import { getRunningStudySession } from '@/lib/study-server';
 import { createClient } from '@/lib/supabase/server';
-import type { Composition, CompositionCourse } from '@/types/database';
+import { COMPOSITION_COLUMNS, type Composition, type CompositionCourse } from '@/types/database';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +20,7 @@ export default async function CourseDetailPage({
     supabase.from('composition_courses').select('*').eq('id', id).maybeSingle(),
     supabase
       .from('compositions')
-      .select('*')
+      .select(COMPOSITION_COLUMNS)
       .eq('course_id', id)
       .order('sort_order', { ascending: true })
       .order('created_at', { ascending: true }),
