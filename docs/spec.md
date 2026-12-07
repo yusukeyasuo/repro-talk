@@ -314,7 +314,10 @@ URL は `watch?v=` / `youtu.be/` / `shorts/` / `embed/` / 生のID / プロト�
   - **押すと必ず一時停止する**。解説の生成に10〜30秒かかるので、止めないと読んでいるあいだに次の文へ送られる。`pause()` は Wake Lock を手放すが、解説は読み物なので**開いているあいだだけ取り直す**（読んでいる途中で画面が暗くならない）
   - **答えを見たあとにしか押せない**（考える時間中は `disabled`）。答えを見る前に解説を読めてしまうと、自力で英語を作るという肝心の練習が飛ぶ。隠さず無効表示にして、そういうボタンがあること自体は分かるようにする
   - 面はプレイヤー全体を覆う（`absolute inset-0`）ので、開いているあいだは送り・戻り・★・終了に触れない。**閉じても再開はしない**（読み終えた直後に読み上げが走ると面食らうため。再開は「タップで再開」に委ねる）
-  - **解説は DB に保存しない**。同じ文への再取得を避けるためタブ内のメモリにだけ持つ（キーは日本語＋英語なので、例文を直せば自然に取り直しになる）。リロードすれば消える
+  - **解説は1回目に DB（`compositions.grammar`）へ保存し、2回目からはそれを返す**（`migration 0012`）。ドリルは同じ文を何周も回すので、リロードや翌日でも20〜30秒の待ちを繰り返さない。生成も保存もサーバ（`/api/ai/grammar`）が行い、例文はクライアントから受け取らず `compositionId` で DB から引く。面を閉じて中断しても、サーバは書き終えたぶんを保存するので次に開けば出る。タブ内のメモリにも重ねて持ち、同じ文を開き直すたびの往復も省く
+  - **例文（日本語・英語）を直すと解説は消える**（DB のトリガ `compositions_clear_grammar` で担保。編集の経路ごとに消し忘れないため）。★の付け外しでは消えない。生成中に例文が直された場合に古い文の解説で上書きしないよう、保存は `ja`・`en` の一致を条件にする
+  - 保存されるぶん腑に落ちない解説が残り続けるので、解説の末尾に**「解説を作り直す」**（`regenerate: true`）を目立たせずに置く。待ち表示は保存済みかどうかが返るまで分からないので「読み込んでいます／初めて開く文は AI が書くので10〜30秒」と両方に当てはまる言い方にする
+  - `grammar` は1件 1〜2KB あり開かない文のほうが多いので、**コース画面の読み込みには載せない**（`select('*')` をやめて `COMPOSITION_COLUMNS` で列を指定する）
 - 読み上げは**クラウドTTS**。サーバ（`POST /api/tts`）が OpenAI TTS で MP3 を生成し、公開バケット `tts` に content-hash 名でキャッシュして URL を返す。同じ文は2回目以降は生成せず即返る。クライアントは単一の `<audio>` 要素（スタートの gesture で解錠）で再生し、考える時間中に今の文＋次の文をプリフェッチする。次への送りは `ended`（保険タイマー併用）。**`speechSynthesis` は使ううちに固まって無音化する**（要ブラウザ再起動）ため主経路から外した。`OPENAI_API_KEY` 未設定・生成失敗・再生ブロック時のみ `speechSynthesis` にフォールバックする（`src/lib/speaker.ts`）
 - 「歩きながら・見ずに口だけ」を許すため Wake Lock を張る（独り言と同じ）。iOS はユーザー操作を起点にしないと発話がブロックされるので、スタート押下時に無音の発話で一度解錠しておく。ドリル前に音が出るか確かめられる **「声のテスト」ボタン**もスタート画面に置く
 - **一時停止（小休憩）**：ヘッダーの一時停止ボタン（× の左）でセッション内で止められる。考える時間で止めた場合は**止めた位置から続き**を再開する（ゲージは `animation-play-state` で凍結して継続、JS 側は `performance.now()` の締切から残り時間を割り出して張り直す）。答えの読み上げ中・再現の間に止めた場合は再開時に**その文を頭から読み直す**（再現の間もやり直す。`speechSynthesis.pause()/resume()` は端末差が大きく不安定なため、`cancel()`→読み直しにする）。停止中も**画面全体が「再開」の当たり判定**（＝本体タップのトグルそのもの）。ただし**英文は覆わない**：止めるのは英文をじっくり見たいときなので、全面オーバーレイはやめ、上端の小さなピル（「タップで再開」）と小さなラベルだけで示す。代わりに停止中は**英文を大きく**（`text-2xl`／`sm:text-4xl`）、日本語を一段落として英文を主役にする。答えの折り返しを減らすため本体の幅は `max-w-2xl`（ゲージだけ `max-w-md` に留める）。Wake Lock は停止で解放し再開で取り直す
@@ -351,7 +354,7 @@ Supabase / PostgreSQL。**全テーブル RLS 有効、`user_id = auth.uid()` �
 | `recordings` | `id`, `user_id`, `kind`, `clip_id`, `monologue_session_id`, `storage_path`, `mime_type`, `duration_sec`, `created_at` | 音声本体は Storage、ここはメタデータ。**独り言は保存せず、リプロダクションの聴き比べ録音のみ** |
 | `phrases` | `id`, `user_id`, `clip_id`, `text`, `meaning_ja`, `used_count`, `last_used_at`, `graduated_at`, `created_at` | **①と②を繋ぐ中核テーブル**。`graduated_at` が NULL の在庫だけが「今日使うフレーズ」に出る（初回使用で卒業） |
 | `composition_courses` | `id`, `user_id`, `title`, `description`, `created_at`, `updated_at` | 瞬間英作文のコース（例文の束） |
-| `compositions` | `id`, `user_id`, `course_id`, `ja`, `en`, `sort_order`, `starred`, `source`, `created_at`, `updated_at` | 例文1件（日本語＋英語）。`course_id` 内の `sort_order` 昇順が登録順。`course_id` は `on delete cascade`。`starred`（boolean・既定 false）は「★＝重点的に練習したい」印で、プレイヤーの「★のみ」対象に使う（`migration 0006`）。`source`（`'manual'` / `'ai'`・既定 `'manual'`）は出自で、`'ai'` は応用練習で本人が採用した文。プレイヤーの「基本のみ / 応用のみ」に使う（`migration 0011`） |
+| `compositions` | `id`, `user_id`, `course_id`, `ja`, `en`, `sort_order`, `starred`, `source`, `created_at`, `updated_at` | 例文1件（日本語＋英語）。`course_id` 内の `sort_order` 昇順が登録順。`course_id` は `on delete cascade`。`starred`（boolean・既定 false）は「★＝重点的に練習したい」印で、プレイヤーの「★のみ」対象に使う（`migration 0006`）。`source`（`'manual'` / `'ai'`・既定 `'manual'`）は出自で、`'ai'` は応用練習で本人が採用した文。プレイヤーの「基本のみ / 応用のみ」に使う（`migration 0011`）。`grammar`（jsonb・NULL＝未生成）はドリル中の文法解説の保存先で、`ja`/`en` を直すとトリガで消える。画面の読み込みには載せない（`migration 0012`） |
 | `composition_logs` | `id`, `user_id`, `course_id`, `rep_count`, `practiced_at` | 読み上げ回数の記録（`practice_logs` と同型）。`course_id` は **`on delete set null`**（コースを消しても連続日数の履歴は巻き戻さない） |
 | `study_sessions` | `id`, `user_id`, `kind`, `started_at`, `ended_at`, `duration_sec`, `auto_closed`, `adjusted_at`, `created_at` | 学習時間の計測1回分（`migration 0008`）。`ended_at` が NULL なら計測中で、**`(user_id) where ended_at is null` の部分ユニーク索引で同時1本に限定**。`duration_sec` は `started_at`/`ended_at` からの**生成列**（書き込めない。直すときは時刻のほうを動かす＝矛盾した行を作れない）。`auto_closed` は押し忘れをアプリが 0分 で締めた印 |
 | `daily_activity`（ビュー） | `user_id`, `activity_date`, `reproduction_reps`, `monologue_sec`, `recording_sec`, `composition_reps`, `study_sec` | 継続トラッキング用。`security_invoker = on` で RLS を継承。**`study_sec` と `monologue_sec` は重なる**（独り言も学習時間の計測に乗る）ので、表示でも集計でも足し合わせない |
@@ -371,6 +374,8 @@ Supabase / PostgreSQL。**全テーブル RLS 有効、`user_id = auth.uid()` �
 > **ローカルの台帳だけ一時的に本番と逆向きになっていた。** 衝突を解くブランチを2本作ってしまい（発音記号を `0011` へ／応用練習を `0011` へ）、main に入ったのは後者なのに、ローカルへ当てたのは前者だったため `0010`=`composition_source` / `0011`=`clip_ipa` と記録されていた。列は両方入っていたので画面は動くが、**リポジトリの `0010`・`0011` はこのDBに二度と実行されない**状態だった。
 >
 > **`supabase migration list` では気づけない。** 版番号しか突き合わせないので 0001〜0011 が全部緑に見える。`schema_migrations` の `name` まで見て初めて分かる。2026-09-06 に `0010` と `0011` の `name` / `statements` を入れ替えて解消した（列は両方入っていたので `db reset` は不要で、ローカルの学習データも残した）。**同じ疑いを持ったら `select version, name from supabase_migrations.schema_migrations order by version;` をファイル名と突き合わせる。**
+
+**`migration 0012`（文法解説の保存）** — `compositions` に `grammar jsonb`（NULL＝未生成）を足し、`ja` か `en` が変わる update で `grammar` を NULL に戻す before update トリガ `compositions_clear_grammar` を張る。新テーブルにしないのは、解説が例文1件に1つで、例文と一緒に消えてよく、RLS（`compositions_all_own`）もそのまま効くため。保存済みの値は読み出すたびに `GrammarExplanationSchema`（`src/lib/grammar.ts`）で検め、形が合わなければ未生成として作り直す。
 
 **Storage** — `recordings` バケット（非公開）。パスは `<user_id>/<kind>/<uuid>.<ext>`。
 `storage.foldername(name)[1] = auth.uid()` のポリシーで他人のフォルダに触れない。
@@ -410,7 +415,7 @@ type Annotation = {
 | `POST /api/ai/naturalize` | `text`, `note?`(言いたいこと) | `naturalized`, `note_ja`(どう自然にしたか・1〜2文) | `medium` | 4000 |
 | `POST /api/ai/monologue-feedback` | `ja_memo`, `topic` | `suggestions[{text, meaning_ja, examples[]}]` | `medium` | 8000 |
 | `POST /api/ai/topic-ideas` | `direction`(方向性), `count`(10/20/30), `avoid?`(もう見た候補) | `topics[{title_en, title_ja, why_ja}]` | `medium` | 8000 / 16000 |
-| `POST /api/ai/grammar` | `ja`, `en`（例文1件） | `headline`, `build`(組み立ての順番), `points[{focus, label, detail}]`, `pitfalls[{wrong, why}]`, `variations[{en, ja}]` | `high` | 16000 |
+| `POST /api/ai/grammar` | `compositionId`, `regenerate?`（例文は DB から引く。保存済みがあれば AI を呼ばずに返す） | `headline`, `build`(組み立ての順番), `points[{focus, label, detail}]`, `pitfalls[{wrong, why}]`, `variations[{en, ja}]` | `high` | 16000 |
 | `POST /api/ai/composition-ideas` | `courseId`, `count`(5/10/20), `situation?`(使いたい場面), `avoid?`(もう見た候補) | `ideas[{ja, en, whyJa, sources[{ja, en}]}]` | `high` | 16000 / 20000 |
 | `POST /api/ai/speech-words` | `courseId`, `count?`(既定3・1〜6), `avoid?`(もう見たワード) | `words[{ja, source_ja}]`（英訳は付けない） | `medium` | 8000 |
 | `POST /api/ai/monologue-speech-judge` | `words[]`(お題の日本語ワード), `speech`(英語スピーチ・4000字まで) | `rating`(great/good/bad), `feedback_ja`, `corrected`, `word_usage[{word, used, comment_ja}]`, `alternatives[{en, note_ja}]` | `high` | 既定 |
@@ -532,6 +537,7 @@ DB 書き込みは Server Action 経由（`src/app/actions/`）。
 | **ワードスピーチ（新規）**（`/monologue/speech`・`POST /api/ai/speech-words`・`POST /api/ai/monologue-speech-judge`） | 実装済み。`tsc`・eslint・ユニットテスト（`canSubmitSpeech` / `summarizeWordUsage`）・`next build`（両ルート生成）は通過。**AI 実行・ブラウザ通しは未実施**。`ANTHROPIC_API_KEY` 未設定のためワード選定・採点の質は未確認で、コース選択→ワード生成→スピーチ入力→採点→読み上げの通し、および used 判定の寛容さは実行して確かめる必要がある。DB 書き込みは無し（机に向かう時間のみ `useStudyGuard` で計測） |
 | **練習中の1文カードの記号表示**（音の記号を重ねる／発音記号の行） | 実装済み。`tsc`・eslint・ユニットテスト（`tokenizeWords` / `resolveAiPronunciations` / `reanchorPronunciations`）・`next build` は通過。**ブラウザ通しは未実施**で、記号を重ねたときの行間・スマホ幅での折り返しは実機で見る必要がある |
 | **発音記号の生成**（`POST /api/ai/ipa`） | `migration 0010` はローカル・本番とも適用済み（`clips.ipa` あり）。生成そのものは `ANTHROPIC_API_KEY` 未設定のため実行していない。語の突き合わせ（大文字小文字・記号つき・同じ語の複数出現・原文に無い語）はユニットテスト済みだが、**AI が語を漏れなく出現順に返すか・IPA の質**は実行して確かめる必要がある |
+| **文法解説の保存**（`migration 0012`・`/api/ai/grammar`） | `tsc`・eslint は通過。トリガ（保存・★では残る・同じ文での更新では残る・編集で消える・編集後の古い文での保存は当たらない）は素の PostgreSQL 16 で確認済み。**ローカル Supabase／本番への適用、AI 実行・ブラウザ通し（1回目に保存→リロード後の2回目が即出る、作り直し）は未実施** |
 | **録音の実機保存**（Storage アップロード＋メタデータ行） | ヘッドレスブラウザにマイクがないため |
 | 実機のモバイル（iOS / Android）での動作（特に iOS Safari の `<audio>` 実機解錠） | 未実施。ヘッドレス環境では実機の音声解錠を再現できない |
 
