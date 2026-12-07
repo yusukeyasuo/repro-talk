@@ -144,6 +144,17 @@ export type Composition = {
   updated_at: string;
 };
 
+/**
+ * compositions の行そのもの。`grammar` は文法解説の保存先（NULL＝未生成, `migration 0012`）。
+ * 1件 1〜2KB あって開かない文のほうが多いので、画面へは載せない（`Composition` には含めない）。
+ * 読み書きは `/api/ai/grammar` だけで、中身は `GrammarExplanationSchema` で検めてから使う。
+ */
+type CompositionRow = Composition & { grammar: unknown };
+
+/** 画面へ渡す例文の列（`grammar` を除いた全部）。`select('*')` にすると解説まで運んでしまう。 */
+export const COMPOSITION_COLUMNS =
+  'id, user_id, course_id, ja, en, sort_order, starred, source, created_at, updated_at';
+
 /** 読み上げ回数の記録（practice_logs と同型）。course は消えても履歴は残る。 */
 export type CompositionLog = {
   id: string;
@@ -243,8 +254,8 @@ export type Database = {
         'id' | 'description' | 'created_at' | 'updated_at'
       >;
       compositions: Table<
-        Composition,
-        'id' | 'sort_order' | 'starred' | 'source' | 'created_at' | 'updated_at'
+        CompositionRow,
+        'id' | 'sort_order' | 'starred' | 'source' | 'grammar' | 'created_at' | 'updated_at'
       >;
       composition_logs: Table<CompositionLog, 'id' | 'course_id' | 'rep_count' | 'practiced_at'>;
       // duration_sec は生成列。Insert / Update に含めると Postgres が拒否するので渡さない。

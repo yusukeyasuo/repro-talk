@@ -590,7 +590,12 @@ export function CompositionPlayer({
 
       {/* 文法解説。プレイヤー全体を覆うので、開いているあいだは送り・★・終了に触れない。 */}
       {grammarOpen && current && (
-        <GrammarPanel ja={current.ja} en={current.en} onClose={closeGrammar} />
+        <GrammarPanel
+          compositionId={current.id}
+          ja={current.ja}
+          en={current.en}
+          onClose={closeGrammar}
+        />
       )}
     </div>
   );

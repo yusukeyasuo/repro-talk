@@ -1,29 +1,24 @@
 'use client';
 
-import { RotateCcw, X } from 'lucide-react';
+import { RefreshCw, RotateCcw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { apiFetch } from '@/lib/api-fetch';
+import type { GrammarExplanation } from '@/lib/grammar';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
-type GrammarResult = {
-  headline: string;
-  build: string;
-  points: { focus: string; label: string; detail: string }[];
-  pitfalls: { wrong: string; why: string }[];
-  variations: { en: string; ja: string }[];
-};
-
 /**
- * 同じ例文への解説を、タブが生きているあいだだけ使い回す。DB には保存しない。
- * ドリルは同じ文を何周も回すので、2周目で20〜30秒の待ちを繰り返さないための措置。
- * キーは日本語＋英語なので、例文を直せば自然に取り直しになる（speaker.ts の音声URLと同じ考え方）。
+ * 解説の本体は DB（`compositions.grammar`）に保存してあり、1回目に AI が書いたものを
+ * 2回目からはサーバが返す。ここではさらにタブ内でも使い回して、同じ文を開き直すたびの
+ * 往復も省く。キーに日本語＋英語を含めるのは、例文を直したら取り直しにするため
+ * （DB 側も ja/en が変わると解説を消す）。
  */
-const cache = new Map<string, GrammarResult>();
-const cacheKey = (ja: string, en: string) => `${ja}\n---\n${en}`;
+const cache = new Map<string, GrammarExplanation>();
+const cacheKey = (id: string, ja: string, en: string) => `${id}\n${ja}\n---\n${en}`;
 
 type Props = {
+  compositionId: string;
   ja: string;
   en: string;
   onClose: () => void;
@@ -33,19 +28,20 @@ type Props = {
  * 瞬間英作文のドリル中に「なぜこの英語になるのか」を止まって確かめるための面。
  * プレイヤー全体に被せるので、開いているあいだは読み上げもタイマーも止まっている。
  */
-export function GrammarPanel({ ja, en, onClose }: Props) {
-  const key = cacheKey(ja, en);
-  const [result, setResult] = useState<GrammarResult | null>(() => cache.get(key) ?? null);
+export function GrammarPanel({ compositionId, ja, en, onClose }: Props) {
+  const key = cacheKey(compositionId, ja, en);
+  const [result, setResult] = useState<GrammarExplanation | null>(() => cache.get(key) ?? null);
   const [error, setError] = useState<string | null>(null);
-  // 取り直しの世代。「もう一度」で増やして effect を回し直す。
-  const [attempt, setAttempt] = useState(0);
+  // 取り直しの世代と、保存済みを捨てて作り直すか。「もう一度」「作り直す」で effect を回し直す。
+  // 作り直しに失敗したあとの「もう一度」も作り直しのまま（保存済みに戻らない）。
+  const [request, setRequest] = useState({ attempt: 0, regenerate: false });
 
   // 状態のリセットはここでやる（effect の中で同期的に setState しない）。
-  function retry() {
+  function retry(regenerate: boolean) {
     cache.delete(key);
     setResult(null);
     setError(null);
-    setAttempt((n) => n + 1);
+    setRequest((r) => ({ attempt: r.attempt + 1, regenerate }));
   }
 
   useEffect(() => {
@@ -59,7 +55,7 @@ export function GrammarPanel({ ja, en, onClose }: Props) {
         const res = await apiFetch('/api/ai/grammar', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ ja, en }),
+          body: JSON.stringify({ compositionId, regenerate: request.regenerate }),
           signal: controller.signal,
         });
         const json = await res.json();
@@ -68,16 +64,16 @@ export function GrammarPanel({ ja, en, onClose }: Props) {
           setError(json.error ?? '解説を取得できませんでした');
           return;
         }
-        cache.set(key, json as GrammarResult);
-        setResult(json as GrammarResult);
+        cache.set(key, json as GrammarExplanation);
+        setResult(json as GrammarExplanation);
       } catch {
-        // 閉じたときの中断はエラーではない
+        // 閉じたときの中断はエラーではない。サーバは書き終えたぶんを保存するので、次に開けば出る
         if (!controller.signal.aborted) setError('通信に失敗しました');
       }
     })();
 
     return () => controller.abort();
-  }, [key, ja, en, attempt]);
+  }, [key, compositionId, request]);
 
   return (
     <div className="absolute inset-0 z-10 flex flex-col bg-background">
@@ -104,8 +100,11 @@ export function GrammarPanel({ ja, en, onClose }: Props) {
         {!result && !error && (
           <div className="flex flex-col items-center gap-3 py-16 text-center">
             <Spinner className="size-6" />
+            {/* 保存済みかどうかは返ってくるまで分からないので、両方に当てはまる言い方にする */}
             <p className="text-sm text-muted-foreground">
-              AI が解説を書いています。10〜30秒ほどかかります。
+              解説を読み込んでいます。
+              <br />
+              初めて開く文は AI が書くので、10〜30秒ほどかかります。
             </p>
           </div>
         )}
@@ -113,7 +112,7 @@ export function GrammarPanel({ ja, en, onClose }: Props) {
         {error && (
           <div className="flex flex-col items-center gap-3 py-16 text-center">
             <p className="text-sm text-muted-foreground">{error}</p>
-            <Button variant="outline" onClick={retry}>
+            <Button variant="outline" onClick={() => retry(request.regenerate)}>
               <RotateCcw className="size-4" />
               もう一度
             </Button>
@@ -177,6 +176,20 @@ export function GrammarPanel({ ja, en, onClose }: Props) {
                 </ul>
               </section>
             )}
+
+            {/* 解説は保存されて次からもこれが出るので、腑に落ちないものを書き直させる逃げ道を置く。
+                押し間違えで20〜30秒待たされないよう、目立たせずに末尾へ置く。 */}
+            <div className="flex justify-center pt-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => retry(true)}
+                className="text-muted-foreground"
+              >
+                <RefreshCw className="size-4" />
+                解説を作り直す
+              </Button>
+            </div>
           </div>
         )}
       </div>
