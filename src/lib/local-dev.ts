@@ -6,7 +6,7 @@
  * 「メールを開いてください」とだけ言うと必ず詰まるので、そこに出し分けるために使う。
  */
 
-/** Mailpit のポート。`supabase/config.toml` の `[inbucket] port` の既定値。 */
+/** Mailpit のポート。`supabase/config.toml` の `[local_smtp] port` の既定値。 */
 const MAILPIT_PORT = 54324;
 
 export function isLocalSupabase(supabaseUrl: string | undefined): boolean {
