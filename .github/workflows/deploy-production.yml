@@ -25,9 +25,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # CLI は版を固定する。latest だと、こちらが何も変えていないのに CLI 側の
+      # 非互換で本番デプロイが止まる（v3 で config.toml の [inbucket] が廃止され、
+      # db push が設定の読み込みで落ちた）。上げるときはローカルで
+      # `npx supabase@<版> db push --dry-run` が通ることを確かめてからここを変える。
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
 
       - name: Link to production project
         run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
