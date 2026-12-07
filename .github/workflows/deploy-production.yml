@@ -28,7 +28,9 @@ jobs:
       # CLI は版を固定する。latest だと、こちらが何も変えていないのに CLI 側の
       # 非互換で本番デプロイが止まる（v3 で config.toml の [inbucket] が廃止され、
       # db push が設定の読み込みで落ちた）。上げるときはローカルで
-      # `npx supabase@<版> db push --dry-run` が通ることを確かめてからここを変える。
+      # `npx supabase@<版> db push --help` で既定の向き先や必須の
+      # フラグが変わっていないかを見て、ローカルで `db push` が通ることを確かめてから
+      # ここを変える（v3 では向き先の既定も変わっていた）。
       - uses: supabase/setup-cli@v1
         with:
           version: 3.5.0
@@ -37,8 +39,12 @@ jobs:
         run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
 
       # 未適用のマイグレーションだけ適用（無ければ no-op で即終了）。
+      # CLI v3 から db push の既定の向き先はローカル（127.0.0.1:54322）になった。
+      # --remote で link したプロジェクトへ向ける。本番への書き込みは --yes が無いと
+      # 確認待ちのエラーで止まる（非対話の CI では答えられない）。
+      # パスワードは環境変数 SUPABASE_DB_PASSWORD から読まれる。
       - name: Push migrations
-        run: supabase db push
+        run: supabase db push --remote --yes
 
       # マイグレーション成功後にだけ Vercel 本番デプロイをトリガーする。
       # -f: HTTP エラーで失敗扱いにする。フック URL は Vercel の Deploy Hook。
