@@ -265,6 +265,9 @@ URL は `watch?v=` / `youtu.be/` / `shorts/` / `embed/` / 生のID / プロト�
 - 例文の CRUD。例文は `ja`（日本語）＋`en`（英語）の対。1件ずつの追加・編集・削除ができる。各行に**読み上げ（再生）ボタン**があり、その文の英語をその場で読み上げる（同じ行でもう一度押すと停止、別の行を押すと切替）
 - **★（重点マーク）**：各例文の行で ★ をトグルできる（プレイヤーのドリル中にも同じ ★ を切り替えられる＝後述）。★ は「**まだ言えない・重点的に練習したい**」印で、言えるようになったら外す。得意/不得意の永続ラベルではなく、練習対象を絞るためのフラグ。管理見出しに **★ の件数**を出す。状態は `compositions.starred` に持ち、トグルは新アクションを足さず `updateComposition`（`starred` を渡す）を再利用する
 - **CSV で一括登録**：1行 = `日本語,英語`。文にカンマ・引用符が入る前提で RFC4180 のクオート（`"..."`）を解し、**タブ区切り**（スプレッドシートからの貼り付け）も受ける。ヘッダー行は任意。既存コースへ追記する。パーサ本体は独り言のお題と共有（`src/lib/two-column-paste.ts`）
+- **英文からまとめて登録**（`POST /api/ai/composition-split`, `effort:'medium'`）：英文をまるごと（10文前後・4000字まで）貼ると、AI が1文ずつに区切って**問題文の日本語**を付ける。確認面で日本語を1文ずつ直し、選んだ文だけ既存の `importCompositions` で `source='manual'` として末尾へ積む（このルートは登録しない）
+  - **答えの英語は貼った英文のまま**。AI には区切った英文を逐語で返させ、サーバの `resolveSplitSentences`（`src/lib/composition-split.ts`）で元の文章と前から突き合わせて**元の文字列を採る**。許すゆれは空白・改行と引用符の種類、AI が足した文末記号だけで、語を書き換えた文は捨てる（英語はドリルで「正解」として読み上げられるので、AI の言い換えを混ぜない）。どの文にも入らなかった部分は確認面に「区切れなかった部分」として出す
+  - 英語が本人のものなので確認面の既定は**全部選択**（応用練習と違い、AI が作った英語は入らない）。コースにすでにある英文・同じ貼り付けの中で2度目の英文は「登録済み」の印を付けて**外しておく**
 
 **独り言から登録**（`addToMonologueCourse`）
 
@@ -417,6 +420,7 @@ type Annotation = {
 | `POST /api/ai/topic-ideas` | `direction`(方向性), `count`(10/20/30), `avoid?`(もう見た候補) | `topics[{title_en, title_ja, why_ja}]` | `medium` | 8000 / 16000 |
 | `POST /api/ai/grammar` | `compositionId`, `regenerate?`（例文は DB から引く。保存済みがあれば AI を呼ばずに返す） | `headline`, `build`(組み立ての順番), `points[{focus, label, detail}]`, `pitfalls[{wrong, why}]`, `variations[{en, ja}]` | `high` | 16000 |
 | `POST /api/ai/composition-ideas` | `courseId`, `count`(5/10/20), `situation?`(使いたい場面), `avoid?`(もう見た候補) | `ideas[{ja, en, whyJa, sources[{ja, en}]}]` | `high` | 16000 / 20000 |
+| `POST /api/ai/composition-split` | `courseId`, `text`(英文・4000字まで) | `sentences[{en, ja, duplicate}]`(en は元の文章から切り出したもの), `unmatched`, `missed[]` | `medium` | 16000 |
 | `POST /api/ai/speech-words` | `courseId`, `count?`(既定3・1〜6), `avoid?`(もう見たワード) | `words[{ja, source_ja}]`（英訳は付けない） | `medium` | 8000 |
 | `POST /api/ai/monologue-speech-judge` | `words[]`(お題の日本語ワード), `speech`(英語スピーチ・4000字まで) | `rating`(great/good/bad), `feedback_ja`, `corrected`, `word_usage[{word, used, comment_ja}]`, `alternatives[{en, note_ja}]` | `high` | 既定 |
 
@@ -537,6 +541,7 @@ DB 書き込みは Server Action 経由（`src/app/actions/`）。
 | **ワードスピーチ（新規）**（`/monologue/speech`・`POST /api/ai/speech-words`・`POST /api/ai/monologue-speech-judge`） | 実装済み。`tsc`・eslint・ユニットテスト（`canSubmitSpeech` / `summarizeWordUsage`）・`next build`（両ルート生成）は通過。**AI 実行・ブラウザ通しは未実施**。`ANTHROPIC_API_KEY` 未設定のためワード選定・採点の質は未確認で、コース選択→ワード生成→スピーチ入力→採点→読み上げの通し、および used 判定の寛容さは実行して確かめる必要がある。DB 書き込みは無し（机に向かう時間のみ `useStudyGuard` で計測） |
 | **練習中の1文カードの記号表示**（音の記号を重ねる／発音記号の行） | 実装済み。`tsc`・eslint・ユニットテスト（`tokenizeWords` / `resolveAiPronunciations` / `reanchorPronunciations`）・`next build` は通過。**ブラウザ通しは未実施**で、記号を重ねたときの行間・スマホ幅での折り返しは実機で見る必要がある |
 | **発音記号の生成**（`POST /api/ai/ipa`） | `migration 0010` はローカル・本番とも適用済み（`clips.ipa` あり）。生成そのものは `ANTHROPIC_API_KEY` 未設定のため実行していない。語の突き合わせ（大文字小文字・記号つき・同じ語の複数出現・原文に無い語）はユニットテスト済みだが、**AI が語を漏れなく出現順に返すか・IPA の質**は実行して確かめる必要がある |
+| **英文からまとめて登録**（`POST /api/ai/composition-split`） | 実装済み。`tsc`・eslint・ユニットテスト（`resolveSplitSentences`：空白・改行の畳み込み、語を書き換えた文の破棄、AI が足した文末記号、閉じ引用符、引用符のゆれ、同じ文の2度出現、順番の入れ替わり、既存文の重複印、拾い漏れ）は通過。**AI 実行・ブラウザ通しは未実施**（`ANTHROPIC_API_KEY` 未設定）。区切りの粒度・日本語の質・逐語コピーが守られるかは実行して確かめる必要がある |
 | **文法解説の保存**（`migration 0012`・`/api/ai/grammar`） | `tsc`・eslint は通過。トリガ（保存・★では残る・同じ文での更新では残る・編集で消える・編集後の古い文での保存は当たらない）は素の PostgreSQL 16 で確認済み。**ローカル Supabase／本番への適用、AI 実行・ブラウザ通し（1回目に保存→リロード後の2回目が即出る、作り直し）は未実施** |
 | **録音の実機保存**（Storage アップロード＋メタデータ行） | ヘッドレスブラウザにマイクがないため |
 | 実機のモバイル（iOS / Android）での動作（特に iOS Safari の `<audio>` 実機解錠） | 未実施。ヘッドレス環境では実機の音声解錠を再現できない |

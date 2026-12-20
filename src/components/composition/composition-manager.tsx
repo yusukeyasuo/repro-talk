@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
+import { SplitImportDialog } from '@/components/composition/split-import-dialog';
 import { Textarea } from '@/components/ui/textarea';
 import * as speaker from '@/lib/speaker';
 import { parseCompositionsCsv } from '@/lib/composition-csv';
@@ -70,7 +71,7 @@ export function CompositionManager({
     <div className="space-y-5">
       <AddCompositionForm courseId={courseId} />
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-medium">
           例文 <span className="font-mono tabular-nums">{compositions.length}</span> 件
           {starredCount > 0 && (
@@ -86,12 +87,15 @@ export function CompositionManager({
             </span>
           )}
         </h2>
-        <ImportCsvDialog courseId={courseId} />
+        <div className="flex flex-wrap items-center gap-2">
+          <SplitImportDialog courseId={courseId} />
+          <ImportCsvDialog courseId={courseId} />
+        </div>
       </div>
 
       {compositions.length === 0 ? (
         <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-          まだ例文がありません。上のフォームか、CSV一括登録から追加してください。
+          まだ例文がありません。上のフォームか、英文からまとめて登録・CSV一括登録で追加してください。
         </p>
       ) : (
         <ul className="space-y-2">
